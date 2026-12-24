@@ -2,15 +2,22 @@ package com.core.orders;
 
 import com.core.orders.events.OutboxRepository;
 import com.core.orders.repository.OrderRepository;
+import com.core.orders.service.InventoryClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+
+import static com.core.orders.model.Order.OrderStatus.*;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -19,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class OrdersServiceApplicationTests {
     @Autowired MockMvc mvc;
+    @MockBean InventoryClient inventory;
     @Autowired OrderRepository repository;
     @Autowired OutboxRepository outbox;
     @Autowired ObjectMapper mapper;
@@ -27,7 +35,35 @@ class OrdersServiceApplicationTests {
             """;
 
     @BeforeEach
-    void clean() { outbox.deleteAll(); repository.deleteAll(); }
+    void clean() {
+        outbox.deleteAll();
+        repository.deleteAll();
+        when(inventory.resolve("CORE-001")).thenReturn(42L);
+    }
+
+    @Test
+    void failedStockActionsNeverAdvanceOrdersOrEmitEvents() throws Exception {
+        when(inventory.resolve("MISSING")).thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
+        mvc.perform(post("/orders").contentType("application/json").content(ORDER.replace("CORE-001", "MISSING")))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/orders").contentType("application/json")
+                .content(ORDER.replace("{", "{\"itemId\":999,")))
+                .andExpect(status().isConflict());
+        assertThat(repository.count()).isZero();
+        long id = create();
+        assertThat(repository.findById(id).orElseThrow().getItemId()).isEqualTo(42L);
+        doThrow(new ResponseStatusException(HttpStatus.CONFLICT))
+                .doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .doNothing().when(inventory).apply(any(), eq(CONFIRMED));
+        String path = "/orders/" + id + "/status";
+        mvc.perform(patch(path).param("status", "CONFIRMED")).andExpect(status().isConflict());
+        mvc.perform(patch(path).param("status", "CONFIRMED")).andExpect(status().isServiceUnavailable());
+        assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(PENDING);
+        assertThat(outbox.count()).isOne();
+        mvc.perform(patch(path).param("status", "CONFIRMED")).andExpect(status().isOk());
+        mvc.perform(delete("/orders/" + id)).andExpect(status().isNoContent());
+        verify(inventory).apply(any(), eq(CANCELLED));
+    }
 
     private long create() throws Exception {
         String body = mvc.perform(post("/orders").contentType("application/json").content(ORDER))

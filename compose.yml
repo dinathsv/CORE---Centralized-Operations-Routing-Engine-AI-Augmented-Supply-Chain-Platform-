@@ -107,6 +107,7 @@ services:
         condition: service_healthy
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/core_orders
+      INVENTORY_SERVICE_URL: http://inventory-service:8081
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-core_admin}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-core_secret}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092

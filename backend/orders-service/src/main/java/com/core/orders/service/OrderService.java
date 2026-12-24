@@ -18,8 +18,10 @@ import java.util.List;
 public class OrderService {
     private final OrderRepository repository;
     private final EventOutbox eventOutbox;
+    private final InventoryClient inventory;
 
-    public OrderService(OrderRepository repository, EventOutbox eventOutbox) {
+    public OrderService(OrderRepository repository, EventOutbox eventOutbox, InventoryClient inventory) {
+        this.inventory = inventory;
         this.repository = repository;
         this.eventOutbox = eventOutbox;
     }
@@ -38,6 +40,10 @@ public class OrderService {
         Order order = new Order();
         order.setCustomerName(request.customerName().trim());
         order.setSku(request.sku().trim());
+        order.setItemId(inventory.resolve(order.getSku()));
+        if (request.itemId() != null && !request.itemId().equals(order.getItemId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Product changed. Refresh and select it again.");
+        }
         order.setQuantity(request.quantity());
         order.setStatus(OrderStatus.PENDING);
         order.setCreatedAt(Instant.now());
@@ -48,7 +54,8 @@ public class OrderService {
 
     @Transactional
     public Order updateStatus(Long id, OrderStatus status) {
-        Order order = findById(id);
+        Order order = repository.findLockedById(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + id));
         if (order.getStatus() == status) return order;
         boolean allowed = switch (order.getStatus()) {
             case PENDING -> status == OrderStatus.CONFIRMED || status == OrderStatus.CANCELLED;
@@ -59,6 +66,9 @@ public class OrderService {
         if (!allowed) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Cannot move an order from " + order.getStatus() + " to " + status + ".");
+        }
+        if (status != OrderStatus.DELIVERED) {
+            inventory.apply(order, status);
         }
         order.setStatus(status);
         Order saved = repository.saveAndFlush(order);

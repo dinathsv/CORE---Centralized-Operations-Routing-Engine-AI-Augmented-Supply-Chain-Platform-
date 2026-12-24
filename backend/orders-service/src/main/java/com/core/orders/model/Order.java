@@ -11,6 +11,7 @@ public class Order {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+    private Long itemId;
     @Column(nullable = false, length = 200)
     private String customerName;
     @Column(nullable = false, length = 100)
@@ -55,6 +56,10 @@ public class Order {
     public void setCustomerName(String customerName) {
         this.customerName = customerName;
     }
+
+    public Long getItemId() { return itemId; }
+
+    public void setItemId(Long itemId) { this.itemId = itemId; }
 
     public String getSku() {
         return sku;
@@ -103,6 +108,7 @@ public class Order {
         return order.canEqual(this)
                 && Objects.equals(getId(), order.getId())
                 && Objects.equals(getCustomerName(), order.getCustomerName())
+                && Objects.equals(getItemId(), order.getItemId())
                 && Objects.equals(getSku(), order.getSku())
                 && Objects.equals(getQuantity(), order.getQuantity())
                 && getStatus() == order.getStatus()
@@ -116,7 +122,7 @@ public class Order {
 
     @Override
     public int hashCode() {
-        return Objects.hash(getId(), getCustomerName(), getSku(), getQuantity(), getStatus(),
+        return Objects.hash(getId(), getItemId(), getCustomerName(), getSku(), getQuantity(), getStatus(),
                 getCreatedAt(), getVersion());
     }
 
