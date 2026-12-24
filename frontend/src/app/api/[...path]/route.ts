@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const routes: [RegExp, string[]][] = [
+  [/^inventory\/movements$/, ["GET"]], [/^inventory\/receipts$/, ["POST"]],
   [/^inventory$/, ["GET", "POST"]], [/^inventory\/\d+$/, ["GET", "PUT", "DELETE"]],
   [/^orders$/, ["GET", "POST"]], [/^orders\/\d+$/, ["GET", "DELETE"]],
   [/^orders\/\d+\/status$/, ["PATCH"]], [/^ai\/health$/, ["GET"]], [/^ai\/(query|documents)$/, ["POST"]],

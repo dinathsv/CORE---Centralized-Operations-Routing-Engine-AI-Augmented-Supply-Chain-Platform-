@@ -117,6 +117,18 @@ test("forwards document ingestion and AI queries", async () => {
   }
 });
 
+test("forwards stock history and receipts but keeps allocations private", async () => {
+  const headers = { Authorization: authorization, "Content-Type": "application/json" };
+  const body = JSON.stringify({ itemId: 1, quantity: 9, reference: "PO-12", receiptId: crypto.randomUUID() });
+  const receipt = await fetch(`${base}/api/inventory/receipts`, { method: "POST", headers, body });
+  assert.equal(receipt.status, 201);
+  assert.deepEqual(requests.at(-1), { url: "/api/inventory/receipts", method: "POST", authorization, body });
+  assert.equal((await fetch(`${base}/api/inventory/movements`, { headers })).status, 200);
+  assert.equal(requests.at(-1).url, "/api/inventory/movements");
+  assert.equal((await fetch(`${base}/api/inventory/receipts`, { headers })).status, 405);
+  assert.equal((await fetch(`${base}/api/internal/allocations/1`, { method: "PUT", headers })).status, 404);
+});
+
 test("reports an unavailable gateway without exposing connection details", async () => {
   await new Promise((resolve, reject) => upstream.close((error) => error ? reject(error) : resolve()));
   const response = await fetch(`${base}/api/inventory`, { headers: { Authorization: authorization } });
