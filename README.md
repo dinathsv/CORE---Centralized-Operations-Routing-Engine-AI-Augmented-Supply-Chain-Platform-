@@ -2,7 +2,7 @@
 
 CORE is a local supply-chain operations application with a Next.js dashboard, a Spring Cloud API gateway, independent inventory and order services, and a document assistant. PostgreSQL stores business records, Kafka carries domain events, and ChromaDB stores document vectors.
 
-The dashboard includes authenticated access, searchable inventory with create/edit/delete, order creation and lifecycle management, live summary metrics, document ingestion, and answers with source references. Empty and unavailable services are shown explicitly; there is no seeded business data.
+The dashboard includes authenticated access, searchable inventory with create/edit/delete, order fulfillment, stock receipts and movement history, live summary metrics, document ingestion, and answers with source references. Empty and unavailable services are shown explicitly; there is no seeded business data.
 
 ## Start with Podman
 
@@ -47,6 +47,7 @@ Browser :3000
     -> Gateway :8080 (stateless HTTP Basic)
       -> Inventory :8081 -> core_inventory (PostgreSQL)
       -> Orders    :8082 -> core_orders    (PostgreSQL)
+                         -> Inventory :8081 (product lookup and stock allocation)
       -> AI agent  :8090 -> ChromaDB :8000
                             -> optional Google Gemini
 Inventory and Orders -> transactional outbox -> Kafka :29092
@@ -95,7 +96,7 @@ Start each process in a separate terminal from the repository root:
 (cd frontend && npm run dev)
 ```
 
-The default gateway targets are localhost ports 8081, 8082, and 8090. Override `INVENTORY_SERVICE_URL`, `ORDERS_SERVICE_URL`, or `AI_SERVICE_URL` when running elsewhere. `frontend/.env.local` can set the server-only `GATEWAY_URL`; the Podman stack sets it to `http://gateway:8080` at runtime.
+The orders service also uses `INVENTORY_SERVICE_URL` to check products and manage reservations. The default gateway targets are localhost ports 8081, 8082, and 8090. Override `INVENTORY_SERVICE_URL`, `ORDERS_SERVICE_URL`, or `AI_SERVICE_URL` when running elsewhere. `frontend/.env.local` can set the server-only `GATEWAY_URL`; the Podman stack sets it to `http://gateway:8080` at runtime.
 
 The AI agent reads `ai-agent/.env`; see its example file. No model API key is required for document retrieval. To use generation, set `GOOGLE_API_KEY` and `GOOGLE_MODEL` (default in the root example: `gemini-3.8-flash`). Provider availability and account access determine which models can be used. Retrieved excerpts remain available if generation fails, and the response identifies the mode.
 
@@ -107,6 +108,8 @@ Use the gateway at `http://localhost:8080`, or the same `/api` routes through th
 | --- | --- | --- |
 | GET / POST | `/api/inventory` | List / create an item |
 | GET / PUT / DELETE | `/api/inventory/{id}` | Read / update / remove an item |
+| GET | `/api/inventory/movements` | List stock changes, newest first |
+| POST | `/api/inventory/receipts` | Receive stock against a delivery reference |
 | GET / POST | `/api/orders` | List / create an order |
 | GET | `/api/orders/{id}` | Read an order |
 | PATCH | `/api/orders/{id}/status?status=CONFIRMED` | Change lifecycle status |
@@ -121,7 +124,13 @@ Inventory creation and replacement accept:
 {"sku":"CORE-001","name":"Shipping carton","description":"Medium carton","quantity":40,"price":2.50}
 ```
 
-Orders accept:
+Receive stock with a unique UUID per delivery. Retry with the same payload and UUID if the response is lost.
+
+```json
+{"itemId":1,"quantity":12,"reference":"PO-1008","receiptId":"7dc60531-4b2b-4685-a1ef-18c42103b3fe"}
+```
+
+Orders accept an existing SKU and an optional matching `itemId`. The server saves the resolved product ID and the original SKU.
 
 ```json
 {"customerName":"Acme Distribution","sku":"CORE-001","quantity":3}
@@ -129,7 +138,21 @@ Orders accept:
 
 IDs, initial order status, and creation time are assigned by the server. Inventory quantities are nonnegative integers; order quantities are positive integers. Prices use decimal arithmetic and accept at most two decimal places. Invalid input returns 400, missing records 404, and duplicate SKUs or invalid transitions 409, with problem details.
 
-The order workflow is **PENDING → CONFIRMED → SHIPPED → DELIVERED**. PENDING and CONFIRMED orders can be CANCELLED. Repeating the current status is safe. An order's SKU is a reference: creating or changing an order does **not** reserve or decrement stock. Inventory quantities are managed independently.
+The order workflow is **PENDING → CONFIRMED → SHIPPED → DELIVERED**. PENDING and CONFIRMED orders can be CANCELLED. Repeating the current status is safe. Inventory reports physical `quantity`, `reserved` and `available` (quantity minus reserved).
+
+| Action | On hand | Reserved | Available |
+| --- | --- | --- | --- |
+| Create a pending order | Unchanged | Unchanged | Unchanged |
+| Confirm | Unchanged | Increases | Decreases |
+| Ship | Decreases | Decreases | Unchanged |
+| Cancel a confirmed order | Unchanged | Decreases | Increases |
+| Receive stock | Increases | Unchanged | Increases |
+
+Confirmation returns 409 if there are too few units. Use **Receive stock** from the order or the **Stock movements** module and retry. A product with reserved units cannot be deleted, have its SKU changed, or be reduced below its reserved count. Deleting a product prevents confirmation of pending orders tied to that product, even if its SKU is reused.
+
+Select a product’s **Orders** or **Movements** link to see its related records. Select an order reference in the movement history to return to that order. Browser Back and Forward restore filters and searches. The dashboard flags products with 10 or fewer available units.
+
+Stock tracking starts when this version is installed. Prior orders have only a SKU and prior movements are not reconstructed. See [upgrade and retry behavior](backend/README.md#stock-and-order-coordination).
 
 Document ingestion and retrieval:
 
@@ -171,7 +194,7 @@ python3 scripts/smoke_test.py
 python3 scripts/smoke_test.py --base-url http://localhost:8080
 ```
 
-The smoke test checks authentication, inventory CRUD, duplicate rejection, order transitions, and document ingestion/retrieval. It removes its temporary inventory item and leaves a cancelled order plus an isolated smoke document collection as verification records. If credentials were changed, export `CORE_ADMIN_USERNAME` and `CORE_ADMIN_PASSWORD` first.
+The smoke test checks authentication, inventory CRUD, duplicate rejection, receipt retries, order reservations, cancellation, movement history and document ingestion/retrieval. Use `--skip-ai` to exercise only the operations services. It removes its temporary inventory item and leaves a cancelled order, stock history and, when enabled, an isolated smoke document collection. If credentials were changed, export `CORE_ADMIN_USERNAME` and `CORE_ADMIN_PASSWORD` first.
 
 ## Troubleshooting
 

@@ -10,7 +10,7 @@ no running database or broker is needed. Package an executable JAR with
 `./mvnw package`.
 
 Inventory CRUD is available at `/inventory` on port 8081. Each item contains
-`id`, `sku`, `name`, `description`, `quantity`, and `price`. A SKU is unique and
+`id`, `sku`, `name`, `description`, `quantity`, `reserved`, `available`, `revision` and `price`. A SKU is unique and
 trimmed, quantity is a nonnegative integer, and price is a nonnegative decimal
 with at most two decimal places. IDs belong to the server.
 
@@ -25,9 +25,37 @@ cancelling an already cancelled order succeeds without generating another event.
 Invalid transitions return 409, absent records return 404, and malformed or
 invalid requests return 400 as `application/problem+json`.
 
-Orders reference SKUs without reserving, decrementing, or validating inventory.
-Stock changes and order changes are independent operations. Inventory and orders
-use separate databases; this version does not implement a stock reservation saga.
+## Stock and order coordination
+
+The orders service resolves each submitted SKU through Inventory at `INVENTORY_SERVICE_URL`
+(default `http://localhost:8081`). New orders store the product ID. An optional
+`itemId` in the request must match the lookup. The internal lookup and allocation
+routes are outside the gateway routes.
+
+Inventory owns physical quantity and reserved stock. Confirmation reserves available
+units, shipment consumes the reservation and reduces quantity, and cancellation
+releases reserved units. Pending cancellations leave the balances unchanged.
+Products with reservations cannot be deleted or have their SKU changed.
+The inventory service locks the product row during each change and persists the
+movement, the inventory event and any allocation in the same transaction.
+`GET /inventory/movements` retains product snapshots even after deletion.
+`POST /inventory/receipts` requires a unique UUID `receiptId`, an `itemId`,
+positive `quantity` and a nonblank `reference`. An identical retry returns the
+existing movement. Reusing the UUID with different details returns 409.
+
+Order transitions take a row lock on the order and call Inventory synchronously
+before committing the new order status. The databases commit separately. If an
+inventory request times out or the order commit fails, inventory may already
+reflect the change. Retry the same status change to finish it. Allocation state
+is keyed by order ID and terminal states prevent duplicate or reversed changes.
+There is no background reconciliation. Keep both databases together across
+restores to preserve their ID relationships.
+
+Existing inventory starts with zero reserved units. Existing orders without an
+item ID use SKU lookup, so verify SKU assignments before processing them.
+Previously confirmed orders with no reservation check available stock and deduct
+it at shipment. Cancelling one releases nothing. No historical movement rows
+are generated during upgrade.
 
 ## Durable event delivery
 
@@ -49,8 +77,7 @@ is no global ordering guarantee across services, and a consumer should not infer
 cross-service transaction boundaries. Scaling publication requires coordinated
 row claiming or a CDC-based outbox dispatcher.
 
-JPA optimistic locking rejects overlapping database writes with 409. The internal
-version is hidden from API clients; stale browser edits made sequentially are not
-conditional updates. Add an ETag / If-Match contract before requiring that form of
-edit conflict detection. Schema updates currently use Hibernate `ddl-auto=update`;
-versioned migrations are needed before production schema upgrades.
+Inventory responses include `revision`. Send it as the optional `?revision=N`
+parameter on PUT and DELETE to reject stale edits with 409. The dashboard sends
+it automatically. Schema updates currently use Hibernate `ddl-auto=update`.
+Use versioned migrations before production schema upgrades.
