@@ -19,6 +19,8 @@ public class InventoryItem {
     private String description;
     @Column(nullable = false)
     private Integer quantity;
+    @Column(nullable = false, columnDefinition = "integer default 0")
+    private int reserved;
     @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal price;
     @Version
@@ -79,6 +81,14 @@ public class InventoryItem {
         this.quantity = quantity;
     }
 
+    public int getReserved() { return reserved; }
+
+    public void setReserved(int reserved) { this.reserved = reserved; }
+
+    public int getAvailable() { return quantity - reserved; }
+
+    public Long getRevision() { return version; }
+
     public BigDecimal getPrice() {
         return price;
     }
@@ -105,6 +115,7 @@ public class InventoryItem {
                 && Objects.equals(getName(), item.getName())
                 && Objects.equals(getDescription(), item.getDescription())
                 && Objects.equals(getQuantity(), item.getQuantity())
+                && getReserved() == item.getReserved()
                 && Objects.equals(getPrice(), item.getPrice())
                 && Objects.equals(getVersion(), item.getVersion());
     }
@@ -115,7 +126,7 @@ public class InventoryItem {
 
     @Override
     public int hashCode() {
-        return Objects.hash(getId(), getSku(), getName(), getDescription(), getQuantity(), getPrice(), getVersion());
+        return Objects.hash(getId(), getSku(), getName(), getDescription(), getQuantity(), getReserved(), getPrice(), getVersion());
     }
 
     @Override

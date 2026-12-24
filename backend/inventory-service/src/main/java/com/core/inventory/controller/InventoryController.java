@@ -36,13 +36,14 @@ public class InventoryController {
     }
 
     @PutMapping("/{id}")
-    public InventoryItem update(@PathVariable Long id, @Valid @RequestBody InventoryRequest item) {
-        return inventoryService.update(id, item);
+    public InventoryItem update(@PathVariable Long id, @RequestParam(required = false) Long revision,
+                                @Valid @RequestBody InventoryRequest item) {
+        return inventoryService.update(id, item, revision);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable Long id) {
-        inventoryService.delete(id);
+    public void delete(@PathVariable Long id, @RequestParam(required = false) Long revision) {
+        inventoryService.delete(id, revision);
     }
 }
