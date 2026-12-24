@@ -6,6 +6,7 @@ Thumbs.db
 target/
 *.class
 *.jar
+!**/.mvn/wrapper/maven-wrapper.jar
 *.war
 node_modules/
 .next/
